@@ -427,7 +427,7 @@ def strnmldict(nmlall, fmt='', masterswitch='', hide={}, heading='', url='',
 
     """
     def latexstr(item):
-        return item.replace('_', '\\_').replace('/', '\\slash ').replace('%', '\%')
+        return item.replace('_', '\\_').replace('/', '\\slash ').replace('%', '\\%')
 
     def latexrepr(item):
         if isinstance(item, str):
