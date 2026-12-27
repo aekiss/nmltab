@@ -9,6 +9,19 @@ Requires Python 3.4 or later, and [f90nml](https://github.com/marshallward/f90nm
 Standard unix `diff` is not much use for comparing Fortran namelists, because two namelists can be equivalent even though they have differences in whitespace, capitalisation, variable order, and representation of values. 
 In contrast, `nmltab.py -d` will show you only the differences that matter to Fortran. Other options and multiple output formats are also provided - see examples.
 
+## MOM6 parameter blocks
+
+Parameters outside blocks appear under `mom6`. Parameters between `KPP%`
+and `%KPP` appear under `mom6_kpp`, as do inline assignments such as
+`KPP%VISC = 2`. This keeps them separate from a top-level `VISC` or a
+`VISC` in another block. Nested blocks use two underscores between names,
+for example `mom6_outer__inner`.
+
+Reopening a block adds to the same group. A mismatched or missing closing
+marker raises an error so later parameters cannot silently change scope.
+The reader also reports an error if two different block paths in a file
+would produce the same group name.
+
 ## Usage examples
 
 ### Command line

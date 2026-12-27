@@ -29,6 +29,7 @@ import itertools
 import csv
 import tempfile
 import io
+import re
 
 # from IPython.display import display, Markdown
 
@@ -44,11 +45,13 @@ def mom6input(nml):
     https://mom6.readthedocs.io/en/main/api/generated/pages/Runtime_Parameter_System.html#mom6-parameter-file-syntax
     Also includes fixes for some non-standard things I've come across.
     """
-    tmp = tempfile.NamedTemporaryFile(mode='w+', delete=False)
-    tmp.write('&{}\n'.format(mom6group))
+    # Collect each scope once. Reopening a block must not create repeated
+    # namelist groups, since nmldict keeps only the first instance.
+    groups = collections.OrderedDict()
+    blocks = []
     incomment = False
     with open(nml, 'r') as f:
-        for line in f:
+        for lineno, line in enumerate(f, 1):
             line = line.lstrip().rstrip()
             incomment = incomment or line.startswith('/*')
             if incomment:
@@ -58,15 +61,35 @@ def mom6input(nml):
                 line = line.split('#override', 1)[-1]
                 line = line.split('# ', 1)[-1]  # see https://github.com/COSIMA/mom6-panan/commit/80e4a872f2b24f2e41da87439dd342df0c643d00#r130376163
                 line = line.split('#', 1)[0]  # acts like a comment - see https://github.com/COSIMA/mom6-panan/commit/80e4a872f2b24f2e41da87439dd342df0c643d00#r130376163
-                line = line.replace('Z*', 'ZSTAR')
-                line = line.replace('KPP%', ''). replace('%KPP', '')
-                line = line.replace('MLE%', ''). replace('%MLE', '')
-                line = line.replace('CVMix_CONVECTION%', ''). replace('%CVMix_CONVECTION', '')
-                line = line.replace('CVMIX_DDIFF%', ''). replace('%CVMIX_DDIFF', '')
-                line = line.lstrip().rstrip()
-                tmp.write(line)
-                tmp.write('\n')
-    tmp.write('/')
+                line = line.replace('Z*', 'ZSTAR').strip()
+                if not line:
+                    continue
+                if re.fullmatch(r'[A-Za-z_]\w*%', line):
+                    blocks.append(line[:-1].lower())
+                    continue
+                if re.fullmatch(r'%[A-Za-z_]\w*', line):
+                    if not blocks or blocks[-1] != line[1:].lower():
+                        raise ValueError('{}:{}: unexpected block end {}'.format(nml, lineno, line))
+                    blocks.pop()
+                    continue
+
+                # A qualified assignment like KPP%FOO applies to just one line.
+                scope = tuple(blocks)
+                qualified = re.match(r'((?:[A-Za-z_]\w*%)+)(?=[A-Za-z_]\w*\s*=)', line)
+                if qualified:
+                    scope += tuple(qualified.group(1)[:-1].lower().split('%'))
+                    line = line[qualified.end():]
+                groups.setdefault(scope, []).append(line)
+    if blocks:
+        raise ValueError('{}: unclosed MOM6 block {}'.format(nml, blocks[-1]))
+
+    # A literal double underscore could otherwise hide a nested block.
+    names = [mom6group + '_' + '__'.join(scope) if scope else mom6group for scope in groups]
+    if len(set(names)) != len(names):
+        raise ValueError('{}: ambiguous MOM6 block names'.format(nml))
+    with tempfile.NamedTemporaryFile(mode='w', delete=False) as tmp:
+        for group, lines in zip(names, groups.values()):
+            tmp.write('&{}\n{}\n/\n'.format(group, '\n'.join(lines)))
     return tmp.name
 
 def nmldict(nmlfnames):
@@ -97,8 +120,10 @@ def nmldict(nmlfnames):
         if len(nmlall[nml]) == 0:
             warnings.warn('{} is not a namelist file, so will try to read as a MOM6 input file'.format(nml))
             tmp = mom6input(nml)
-            nmlall[nml] = f90nml.read(tmp)
-            os.remove(tmp)
+            try:
+                nmlall[nml] = f90nml.read(tmp)
+            finally:
+                os.remove(tmp)
         empty = True
         for groupval in nmlall[nml].values():
             if len(groupval) > 0:
